@@ -27,6 +27,7 @@ class ThamesWaterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._client: ThamesWater | None = None
         self._error: str | None = None
         self._account_labels: dict[str, str] = {}
+        self._meter_numbers: list[str] = []
 
     async def async_step_user(self, user_input=None):
         """Handle the initial step: collect credentials."""
@@ -132,30 +133,34 @@ class ThamesWaterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 title="Thames Water",
                 data={
                     **self._credentials,
-                    "meter_id": user_input["meter_id"],
+                    # One meter has nothing to choose between, so it is not asked.
+                    "meter_id": (
+                        self._meter_numbers[0]
+                        if len(self._meter_numbers) == 1
+                        else user_input["meter_id"]
+                    ),
                     "import_from": import_from.isoformat(),
                 },
             )
 
-        ok, meter_numbers = await self._fetch(
+        ok, self._meter_numbers = await self._fetch(
             self._client.get_meter_numbers, "list the meters"
         )
         if not ok:
             return self._abort_reason()
-        if not meter_numbers:
+        if not self._meter_numbers:
             errors["base"] = "no_meters"
             return self.async_show_form(
                 step_id="meter", data_schema=vol.Schema({}), errors=errors
             )
 
-        data_schema = vol.Schema(
-            {
-                vol.Required("meter_id"): vol.In(meter_numbers),
-                vol.Required("history_days", default=INITIAL_HISTORY.days): vol.All(
-                    vol.Coerce(int), vol.Range(min=1)
-                ),
-            }
+        fields = {}
+        if len(self._meter_numbers) > 1:
+            fields[vol.Required("meter_id")] = vol.In(self._meter_numbers)
+        fields[vol.Required("history_days", default=INITIAL_HISTORY.days)] = vol.All(
+            vol.Coerce(int), vol.Range(min=1)
         )
+        data_schema = vol.Schema(fields)
 
         return self.async_show_form(
             step_id="meter", data_schema=data_schema, errors=errors

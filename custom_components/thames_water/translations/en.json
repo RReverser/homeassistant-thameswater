@@ -8,6 +8,7 @@
       },
       "meter": {
         "data": {
+          "meter_id": "Meter",
           "history_days": "Days of history to import"
         }
       },

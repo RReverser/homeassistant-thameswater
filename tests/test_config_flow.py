@@ -189,11 +189,11 @@ class _ReadyClient(_AccountClient):
         return ["meter-1"]
 
 
-async def test_the_meter_step_does_not_ask_for_a_refresh_interval(
+async def test_the_meter_step_asks_only_for_history_with_one_meter(
     hass: HomeAssistant,
     mock_recorder_before_hass: None,
 ) -> None:
-    """Choosing the meter is all that is left to ask, and all that is stored."""
+    """A lone meter is taken without asking, leaving only the history."""
     flow_id = await _start(hass)
     with (
         patch(
@@ -205,10 +205,10 @@ async def test_the_meter_step_does_not_ask_for_a_refresh_interval(
     ):
         result = await hass.config_entries.flow.async_configure(flow_id, CREDENTIALS)
         assert result["step_id"] == "meter"
-        assert list(result["data_schema"].schema) == ["meter_id", "history_days"]
+        assert list(result["data_schema"].schema) == ["history_days"]
 
         result = await hass.config_entries.flow.async_configure(
-            flow_id, {"meter_id": "meter-1", "history_days": 30}
+            flow_id, {"history_days": 30}
         )
 
     assert result["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
