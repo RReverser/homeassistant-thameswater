@@ -26,7 +26,7 @@ class ThamesWaterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._credentials: dict = {}
         self._client: ThamesWater | None = None
         self._error: str | None = None
-        self._account_labels: dict[str, str] = {}
+        self._meters: dict[str, str] = {}
 
     async def async_step_user(self, user_input=None):
         """Handle the initial step: collect credentials."""
@@ -46,7 +46,7 @@ class ThamesWaterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 _LOGGER.exception("Could not sign in to Thames Water")
                 errors["base"] = "cannot_connect"
             else:
-                return await self.async_step_account()
+                return await self.async_step_meter()
 
         data_schema = vol.Schema(
             {
@@ -61,70 +61,18 @@ class ThamesWaterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             step_id="user", data_schema=data_schema, errors=errors
         )
 
-    async def async_step_account(self, user_input=None):
-        """Handle the account selection step."""
-        assert self._client is not None
-
-        ok, account_numbers = await self._fetch(
-            self._client.get_account_numbers, "list the accounts"
-        )
-        if not ok:
-            return self._abort_reason()
-        # A login with one account, or none listed at all, has nothing to
-        # choose between, and the client already holds the account its own
-        # token names as the default.
-        choosing = len(account_numbers) > 1
-        if choosing:
-            if user_input is None:
-                ok, self._account_labels = await self._fetch(
-                    lambda: self._label_accounts(account_numbers), "load the accounts"
-                )
-                if not ok:
-                    return self._abort_reason()
-                return self._show_account_form()
-            # The meter endpoints answer for the account whose page was last
-            # visited. Assigning marks the session as needing that visit
-            # again, and the next data call makes it.
-            self._client.account_number = int(user_input["account_number"])
-
-        # `get_account` names the account in a header taken from
-        # `account_number`, so it answers for whichever one is set.
-        ok, account = await self._fetch(self._client.get_account, "load the account")
-        if not ok:
-            return self._abort_reason()
-        if not account.is_smart_metered:
-            if not choosing:
-                return self.async_abort(reason="not_smart_metered")
-            return self._show_account_form({"base": "not_smart_metered"})
-
-        self._credentials["account_number"] = str(self._client.account_number)
-        return await self.async_step_meter()
-
-    def _label_accounts(self, account_numbers: list[int]) -> dict[str, str]:
-        """Name each contract account by its property's address (blocking)."""
-        assert self._client is not None
-        labels = {}
-        for number in account_numbers:
-            self._client.account_number = number
-            account = self._client.get_account()
-            labels[str(number)] = account.property.address.fullAddress
-        return labels
-
-    def _show_account_form(self, errors: dict[str, str] | None = None):
-        """Ask which contract account to read."""
-        data_schema = vol.Schema(
-            {vol.Required("account_number"): vol.In(self._account_labels)}
-        )
-        return self.async_show_form(
-            step_id="account", data_schema=data_schema, errors=errors
-        )
-
     async def async_step_meter(self, user_input=None):
-        """Handle the meter selection step."""
+        """Ask which smart meter to read, and how much history to import."""
         assert self._client is not None
-        errors = {}
 
         if user_input is not None:
+            # One meter has nothing to choose between, so it is not asked.
+            key = (
+                next(iter(self._meters))
+                if len(self._meters) == 1
+                else user_input["property"]
+            )
+            account_number, meter_id = key.split("/")
             import_from = datetime.now(LONDON_TZ).date() - timedelta(
                 days=user_input["history_days"]
             )
@@ -132,34 +80,50 @@ class ThamesWaterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 title="Thames Water",
                 data={
                     **self._credentials,
-                    "meter_id": user_input["meter_id"],
+                    "account_number": account_number,
+                    "meter_id": meter_id,
                     "import_from": import_from.isoformat(),
                 },
             )
 
-        ok, meter_numbers = await self._fetch(
-            self._client.get_meter_numbers, "list the meters"
-        )
+        ok, self._meters = await self._fetch(self._list_meters, "list the meters")
         if not ok:
             return self._abort_reason()
-        if not meter_numbers:
-            errors["base"] = "no_meters"
-            return self.async_show_form(
-                step_id="meter", data_schema=vol.Schema({}), errors=errors
-            )
+        if not self._meters:
+            return self.async_abort(reason="not_smart_metered")
 
-        data_schema = vol.Schema(
-            {
-                vol.Required("meter_id"): vol.In(meter_numbers),
-                vol.Required("history_days", default=INITIAL_HISTORY.days): vol.All(
-                    vol.Coerce(int), vol.Range(min=1)
-                ),
-            }
+        fields = {}
+        if len(self._meters) > 1:
+            fields[vol.Required("property")] = vol.In(self._meters)
+        fields[vol.Required("history_days", default=INITIAL_HISTORY.days)] = vol.All(
+            vol.Coerce(int), vol.Range(min=1)
         )
+        return self.async_show_form(step_id="meter", data_schema=vol.Schema(fields))
 
-        return self.async_show_form(
-            step_id="meter", data_schema=data_schema, errors=errors
-        )
+    def _list_meters(self) -> dict[str, str]:
+        """Name every meter of every smart-metered account by its address.
+
+        Thames Water lists meters only for the account the session is scoped
+        to, so each account is visited in turn (blocking).
+        """
+        assert self._client is not None
+        meters = {}
+        # A login with none listed at all reads the account its own token
+        # names as the default.
+        for number in self._client.get_account_numbers() or [
+            self._client.account_number
+        ]:
+            self._client.account_number = number
+            account = self._client.get_account()
+            if not account.is_smart_metered:
+                continue
+            serials = self._client.get_meter_numbers()
+            for serial in serials:
+                label = account.property.address.fullAddress
+                if len(serials) > 1:
+                    label = f"{label}, meter {serial}"
+                meters[f"{number}/{serial}"] = label
+        return meters
 
     async def async_step_reauth(self, entry_data: Mapping[str, Any]):
         """Ask for the password again after Thames Water rejected it."""

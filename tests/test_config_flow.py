@@ -162,10 +162,10 @@ class _NoMeterClient(_AccountClient):
         return []
 
 
-async def test_an_empty_meter_list_is_an_answer_not_a_failure(
+async def test_a_login_without_a_smart_meter_has_nothing_to_set_up(
     hass: HomeAssistant,
 ) -> None:
-    """No meters is a reported error on the form, not an abort."""
+    """No meter to read is an answer, not a failure to reach Thames Water."""
     flow_id = await _start(hass)
     with patch(
         "custom_components.thames_water.config_flow."
@@ -174,26 +174,28 @@ async def test_an_empty_meter_list_is_an_answer_not_a_failure(
     ):
         result = await hass.config_entries.flow.async_configure(flow_id, CREDENTIALS)
 
-    assert result["type"] == data_entry_flow.FlowResultType.FORM
-    assert result["step_id"] == "meter"
-    assert result["errors"] == {"base": "no_meters"}
+    assert result["type"] == data_entry_flow.FlowResultType.ABORT
+    assert result["reason"] == "not_smart_metered"
 
 
 class _ReadyClient(_AccountClient):
     """A smart-metered account with one meter."""
 
     def get_account(self) -> object:
-        return SimpleNamespace(is_smart_metered=True)
+        address = SimpleNamespace(fullAddress=f"{self.account_number} High Street")
+        return SimpleNamespace(
+            is_smart_metered=True, property=SimpleNamespace(address=address)
+        )
 
     def get_meter_numbers(self) -> list[str]:
         return ["meter-1"]
 
 
-async def test_the_meter_step_does_not_ask_for_a_refresh_interval(
+async def test_the_meter_step_asks_only_for_history_with_one_meter(
     hass: HomeAssistant,
     mock_recorder_before_hass: None,
 ) -> None:
-    """Choosing the meter is all that is left to ask, and all that is stored."""
+    """A lone meter is taken without asking, leaving only the history."""
     flow_id = await _start(hass)
     with (
         patch(
@@ -205,10 +207,10 @@ async def test_the_meter_step_does_not_ask_for_a_refresh_interval(
     ):
         result = await hass.config_entries.flow.async_configure(flow_id, CREDENTIALS)
         assert result["step_id"] == "meter"
-        assert list(result["data_schema"].schema) == ["meter_id", "history_days"]
+        assert list(result["data_schema"].schema) == ["history_days"]
 
         result = await hass.config_entries.flow.async_configure(
-            flow_id, {"meter_id": "meter-1", "history_days": 30}
+            flow_id, {"history_days": 30}
         )
 
     assert result["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
@@ -223,33 +225,45 @@ async def test_the_meter_step_does_not_ask_for_a_refresh_interval(
 
 
 class _TwoAccountClient(_ReadyClient):
-    """A login with two accounts at different addresses."""
+    """A login with two accounts, the second of them with two meters."""
 
     def get_account_numbers(self) -> list[int]:
         return [12345678, 87654321]
 
-    def get_account(self) -> object:
-        address = SimpleNamespace(fullAddress=f"{self.account_number} High Street")
-        return SimpleNamespace(
-            is_smart_metered=True, property=SimpleNamespace(address=address)
-        )
+    def get_meter_numbers(self) -> list[str]:
+        if self.account_number == 12345678:
+            return ["meter-1"]
+        return ["meter-2", "meter-3"]
 
 
-async def test_accounts_are_offered_by_their_address(hass: HomeAssistant) -> None:
-    """Each account is named by its property's address."""
+async def test_meters_are_offered_by_their_address(
+    hass: HomeAssistant,
+    mock_recorder_before_hass: None,
+) -> None:
+    """A meter is named by its property, and by its serial only beside another."""
     flow_id = await _start(hass)
-    with patch(
-        "custom_components.thames_water.config_flow."
-        "ThamesWaterConfigFlow._authenticate",
-        return_value=_TwoAccountClient(OSError("unused")),
+    with (
+        patch(
+            "custom_components.thames_water.config_flow."
+            "ThamesWaterConfigFlow._authenticate",
+            return_value=_TwoAccountClient(OSError("unused")),
+        ),
+        patch("custom_components.thames_water.async_setup_entry", return_value=True),
     ):
         result = await hass.config_entries.flow.async_configure(flow_id, CREDENTIALS)
+        assert result["step_id"] == "meter"
+        assert result["data_schema"].schema["property"].container == {
+            "12345678/meter-1": "12345678 High Street",
+            "87654321/meter-2": "87654321 High Street, meter meter-2",
+            "87654321/meter-3": "87654321 High Street, meter meter-3",
+        }
 
-    assert result["step_id"] == "account"
-    assert result["data_schema"].schema["account_number"].container == {
-        "12345678": "12345678 High Street",
-        "87654321": "87654321 High Street",
-    }
+        result = await hass.config_entries.flow.async_configure(
+            flow_id, {"property": "87654321/meter-3", "history_days": 6}
+        )
+
+    assert result["data"]["account_number"] == "87654321"
+    assert result["data"]["meter_id"] == "meter-3"
 
 
 async def test_reauth_keeps_a_password_only_once_it_signs_in(
