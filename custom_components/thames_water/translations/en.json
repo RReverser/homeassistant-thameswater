@@ -1,6 +1,12 @@
 {
   "config": {
     "step": {
+      "user": {
+        "data": {
+          "username": "Email",
+          "password": "Password"
+        }
+      },
       "meter": {
         "data": {
           "property": "Property",
@@ -15,7 +21,7 @@
       }
     },
     "error": {
-      "invalid_auth": "Thames Water rejected the username or password.",
+      "invalid_auth": "Thames Water rejected the email or password.",
       "cannot_connect": "Could not reach Thames Water. Check the Home Assistant log for details."
     },
     "abort": {

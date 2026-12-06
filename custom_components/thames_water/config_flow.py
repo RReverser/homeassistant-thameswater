@@ -9,6 +9,11 @@ import voluptuous as vol
 from thameswaterapi import AuthenticationError, ThamesWater
 
 from homeassistant import config_entries
+from homeassistant.helpers.selector import (
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
 
 from .const import DOMAIN
 from .sensor import INITIAL_HISTORY, LONDON_TZ
@@ -52,7 +57,11 @@ class ThamesWaterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             {
                 vol.Required(
                     "username", description={"suggested_value": "email@example.com"}
-                ): str,
+                ): TextSelector(
+                    TextSelectorConfig(
+                        type=TextSelectorType.EMAIL, autocomplete="username"
+                    )
+                ),
                 vol.Required("password"): str,
             }
         )
