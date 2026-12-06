@@ -345,6 +345,7 @@ class ThamesWaterCoordinator(DataUpdateCoordinator[ThamesWaterData]):
                         "Failed to fetch account details from Thames Water"
                     )
                     account = None
+                _probe_accounts(self._client)
                 return hourly_usage, account
             finally:
                 with self._close_lock:
@@ -557,6 +558,47 @@ class ThamesWaterCoordinator(DataUpdateCoordinator[ThamesWaterData]):
             )
             for row in history.get(statistic_id, [])
         ]
+
+
+_PROBED = False
+
+
+def _shape(value):
+    """Describe a JSON value by its structure only, with no values."""
+    if isinstance(value, dict):
+        return {key: _shape(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [len(value), _shape(value[0]) if value else None]
+    return type(value).__name__
+
+
+def _probe_accounts(client: ThamesWater) -> None:
+    """Temporary: log what /Accounts answers without an account header."""
+    global _PROBED  # noqa: PLW0603
+    if _PROBED:
+        return
+    _PROBED = True
+    try:
+        token = client._acquire_account_management_api_access_token()  # noqa: SLF001
+        r = client.s.get(
+            "https://account-management-api.prod.p.webapp.thameswater.co.uk"
+            "/account-management-api/Accounts",
+            headers={
+                "Accept": "text/plain",
+                "Authorization": f"Bearer {token}",
+                "content-type": "application/json",
+                "Origin": "https://www.thameswater.co.uk",
+                "Referer": "https://www.thameswater.co.uk/",
+            },
+            timeout=60,
+        )
+        try:
+            shape = _shape(r.json())
+        except ValueError:
+            shape = f"not JSON, {len(r.content)} bytes"
+        _LOGGER.warning("Accounts probe: HTTP %s, shape %s", r.status_code, shape)
+    except Exception:
+        _LOGGER.exception("Accounts probe failed")
 
 
 class ThamesWaterBalanceSensor(CoordinatorEntity[ThamesWaterCoordinator], SensorEntity):
