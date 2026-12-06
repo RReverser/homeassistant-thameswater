@@ -55,9 +55,7 @@ class ThamesWaterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         data_schema = vol.Schema(
             {
-                vol.Required(
-                    "username", description={"suggested_value": "email@example.com"}
-                ): TextSelector(
+                vol.Required("username"): TextSelector(
                     TextSelectorConfig(
                         type=TextSelectorType.EMAIL, autocomplete="email"
                     )
