@@ -59,7 +59,7 @@ class ThamesWaterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     "username", description={"suggested_value": "email@example.com"}
                 ): TextSelector(
                     TextSelectorConfig(
-                        type=TextSelectorType.EMAIL, autocomplete="username"
+                        type=TextSelectorType.EMAIL, autocomplete="email"
                     )
                 ),
                 vol.Required("password"): str,
