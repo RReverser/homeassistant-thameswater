@@ -222,6 +222,40 @@ async def test_the_meter_step_does_not_ask_for_a_refresh_interval(
     }
 
 
+class _TwoAccountClient(_ReadyClient):
+    """A login with two accounts, one at a known address and one without."""
+
+    def get_account_numbers(self) -> list[int]:
+        return [12345678, 87654321]
+
+    def get_account(self) -> object:
+        address = (
+            SimpleNamespace(fullAddress="1 High Street, Haslemere, GU27 1AA")
+            if self.account_number == 12345678
+            else None
+        )
+        return SimpleNamespace(
+            is_smart_metered=True, property=SimpleNamespace(address=address)
+        )
+
+
+async def test_accounts_are_offered_by_their_address(hass: HomeAssistant) -> None:
+    """An account is named by its property, and by its number without one."""
+    flow_id = await _start(hass)
+    with patch(
+        "custom_components.thames_water.config_flow."
+        "ThamesWaterConfigFlow._authenticate",
+        return_value=_TwoAccountClient(OSError("unused")),
+    ):
+        result = await hass.config_entries.flow.async_configure(flow_id, CREDENTIALS)
+
+    assert result["step_id"] == "account"
+    assert result["data_schema"].schema["account_number"].container == {
+        "12345678": "1 High Street, Haslemere, GU27 1AA",
+        "87654321": "87654321",
+    }
+
+
 async def test_reauth_keeps_a_password_only_once_it_signs_in(
     hass: HomeAssistant,
     mock_recorder_before_hass: None,
