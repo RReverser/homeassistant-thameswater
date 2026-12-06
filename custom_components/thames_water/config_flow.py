@@ -107,8 +107,7 @@ class ThamesWaterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         for number in account_numbers:
             self._client.account_number = number
             account = self._client.get_account()
-            address = account.property.address if account.property else None
-            labels[str(number)] = (address and address.fullAddress) or str(number)
+            labels[str(number)] = account.property.address.fullAddress
         return labels
 
     def _show_account_form(self, errors: dict[str, str] | None = None):
