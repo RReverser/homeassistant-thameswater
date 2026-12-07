@@ -108,7 +108,7 @@ class ThamesWaterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_show_form(step_id="meter", data_schema=vol.Schema(fields))
 
     def _list_meters(self) -> dict[str, str]:
-        """Name every meter of every smart-metered account by its address.
+        """Name every meter of every current smart-metered account by its address.
 
         Thames Water lists meters only for the account the session is scoped
         to, so each account is visited in turn (blocking).
@@ -122,7 +122,8 @@ class ThamesWaterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         ]:
             self._client.account_number = number
             account = self._client.get_account()
-            if not account.is_smart_metered:
+            # A property moved out of gets no new readings.
+            if account.hasMovedOut or not account.is_smart_metered:
                 continue
             serials = self._client.get_meter_numbers()
             for serial in serials:
