@@ -130,7 +130,7 @@ class _MeterClient(_AccountClient):
     """A client that reaches the meter step before failing."""
 
     def get_account(self) -> object:
-        return SimpleNamespace(is_smart_metered=True)
+        return SimpleNamespace(is_smart_metered=True, hasMovedOut=False)
 
     def get_meter_numbers(self) -> list[str]:
         raise self._error
@@ -156,7 +156,7 @@ class _NoMeterClient(_AccountClient):
     """A smart-metered account that lists no meters."""
 
     def get_account(self) -> object:
-        return SimpleNamespace(is_smart_metered=True)
+        return SimpleNamespace(is_smart_metered=True, hasMovedOut=False)
 
     def get_meter_numbers(self) -> list[str]:
         return []
@@ -184,7 +184,9 @@ class _ReadyClient(_AccountClient):
     def get_account(self) -> object:
         address = SimpleNamespace(fullAddress=f"{self.account_number} High Street")
         return SimpleNamespace(
-            is_smart_metered=True, property=SimpleNamespace(address=address)
+            is_smart_metered=True,
+            hasMovedOut=self.account_number == 11111111,
+            property=SimpleNamespace(address=address),
         )
 
     def get_meter_numbers(self) -> list[str]:
@@ -225,10 +227,11 @@ async def test_the_meter_step_asks_only_for_history_with_one_meter(
 
 
 class _TwoAccountClient(_ReadyClient):
-    """A login with two accounts, the second of them with two meters."""
+    """A login with two current accounts, the second with two meters, and an
+    account moved out of."""
 
     def get_account_numbers(self) -> list[int]:
-        return [12345678, 87654321]
+        return [11111111, 12345678, 87654321]
 
     def get_meter_numbers(self) -> list[str]:
         if self.account_number == 12345678:
@@ -240,7 +243,10 @@ async def test_meters_are_offered_by_their_address(
     hass: HomeAssistant,
     mock_recorder_before_hass: None,
 ) -> None:
-    """A meter is named by its property, and by its serial only beside another."""
+    """A meter is named by its property, and by its serial only beside another.
+
+    An account moved out of is not offered.
+    """
     flow_id = await _start(hass)
     with (
         patch(
